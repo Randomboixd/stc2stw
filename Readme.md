@@ -4,10 +4,10 @@ a simple conversion program shamefully vibecoded in golang by OpenAI Codex to tu
 
 # try it on web
 
-you can also try a wasm powered version of this on the web. the source for that will be available soon after testing finishes, but so far you can test everything out
+you can also try a wasm powered version of this on the web. the source for it lives in `web/` (with the wasm glue in `cmd/stc2stw-wasm`), and the wasm is built at deploy time by `scripts/build-web.sh`
 here: [stc2stw-web-experimental](https://stc2stw-web-experimental.vercel.app/)
 
-nothing leaves your device as this is the same thing as the cli version just with a web interface that loads a wasm release of stc2stw at startup.
+nothing leaves your device as this is the same thing as the cli version just with a web interface that loads a wasm release of stc2stw at startup. it has the same options: insertion position, `--no-compact`, `--add-creator-notes`, `--mass`, persona selection, and `--upgrade` (pick an existing lorebook json to merge into). the download button replaces `--out`, and `--verbose` is cli only.
 
 # building
 
@@ -19,6 +19,13 @@ go build -o stc2stw cmd/stc2stw/main.go
 ```
 
 congratz.
+
+to build and serve the web version as a container:
+```bash
+docker build -t stc2stw-web .
+docker run --rm -p 8080:80 stc2stw-web
+```
+it builds the wasm inside the image and nginx serves `web/` on port 80. then open http://localhost:8080.
 
 # usage
 
@@ -60,6 +67,20 @@ as a better example:
 ```bash
 ./stc2stw Character1.png Character2.json persona_<date>.json:Mario (also case insensitive) --mass
 ```
+
+# updating an existing lorebook
+
+by default stc2stw makes a brand new lorebook every run. if you already have a lorebook with multiple characters in it and just want to refresh one of them, use `--upgrade` or `-u` pointing at the existing json:
+```bash
+./stc2stw <Character Card>.png -u my_lorebook.json -o my_lorebook.json
+```
+
+stc2stw will match the newly generated entries against the existing ones by entry name (the entry comment, case insensitive):
+- if an entry with the same name exists, it gets rewritten with the new one (uid and display order are kept)
+- if it does not exist yet, it gets added at the end
+- everything else in the lorebook stays untouched
+
+so if Wren changed, rerunning with the new Wren card rewrites the Wren entry and leaves the rest of the book alone.
 
 # compacting embedded lorebooks
 

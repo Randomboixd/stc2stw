@@ -576,3 +576,109 @@ func TestRunMassMalformedPersonaReferenceFallsBackToError(t *testing.T) {
 		t.Fatalf("expected malformed persona reference error, got %q", stderr.String())
 	}
 }
+
+func TestRunUpgradeRewritesEntriesByName(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	cardPath := filepath.Join(tempDir, "wren.json")
+	bookPath := filepath.Join(tempDir, "book.json")
+	if err := os.WriteFile(cardPath, []byte(`{
+		"name":"Wren",
+		"description":"New Wren"
+	}`), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if err := os.WriteFile(bookPath, []byte(`{
+		"entries": {
+			"0": {"uid": 0, "displayIndex": 0, "key": ["wren"], "comment": "Wren", "content": "Old Wren"},
+			"1": {"uid": 1, "displayIndex": 1, "key": ["bob"], "comment": "Bob", "content": "Untouched Bob"}
+		}
+	}`), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	code := Run([]string{cardPath, "--upgrade", bookPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr=%q", code, stderr.String())
+	}
+	text := stdout.String()
+	if strings.Contains(text, "Old Wren") {
+		t.Fatalf("expected old entry to be replaced, got %q", text)
+	}
+	if !strings.Contains(text, "New Wren") {
+		t.Fatalf("expected upgraded entry content, got %q", text)
+	}
+	if !strings.Contains(text, "Untouched Bob") {
+		t.Fatalf("expected unrelated entry to be preserved, got %q", text)
+	}
+	if strings.Contains(text, "\"comment\": \"Wren\",\n      \"content\": \"Old Wren\"") {
+		t.Fatalf("expected Wren entry rewritten in place, got %q", text)
+	}
+	if !strings.Contains(text, "\"uid\": 0") {
+		t.Fatalf("expected upgraded entry to keep its uid, got %q", text)
+	}
+}
+
+func TestRunUpgradeShortFlagAddsNewEntry(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	cardPath := filepath.Join(tempDir, "wren.json")
+	bookPath := filepath.Join(tempDir, "book.json")
+	outputPath := filepath.Join(tempDir, "out.json")
+	if err := os.WriteFile(cardPath, []byte(`{"name":"Wren","description":"New Wren"}`), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if err := os.WriteFile(bookPath, []byte(`{
+		"entries": {
+			"0": {"uid": 0, "displayIndex": 0, "key": ["bob"], "comment": "Bob", "content": "Untouched Bob"}
+		}
+	}`), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	code := Run([]string{cardPath, "-u", bookPath, "-o", outputPath}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr=%q", code, stderr.String())
+	}
+
+	data, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatalf("ReadFile failed: %v", err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "Untouched Bob") || !strings.Contains(text, "New Wren") {
+		t.Fatalf("expected both preserved and added entries, got %q", text)
+	}
+	if !strings.Contains(text, "\"uid\": 1") {
+		t.Fatalf("expected added entry to get the next uid, got %q", text)
+	}
+}
+
+func TestRunUpgradeMissingBookFails(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	cardPath := filepath.Join(tempDir, "wren.json")
+	if err := os.WriteFile(cardPath, []byte(`{"name":"Wren"}`), 0o644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	code := Run([]string{cardPath, "--upgrade", filepath.Join(tempDir, "nope.json")}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("expected non-zero exit code")
+	}
+	if !strings.Contains(stderr.String(), "read upgrade lorebook:") {
+		t.Fatalf("expected upgrade read error, got %q", stderr.String())
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/deck/stc2stw/internal/card"
@@ -76,6 +77,20 @@ func ParseJSON(data []byte, personaName string) (card.Card, error) {
 func LooksLikeExportJSON(data []byte) bool {
 	records, err := parseRecords(data)
 	return err == nil && len(records) > 0
+}
+
+func ListNames(data []byte) ([]string, error) {
+	records, err := parseRecords(data)
+	if err != nil {
+		return nil, err
+	}
+
+	names := make([]string, 0, len(records))
+	for _, record := range records {
+		names = append(names, record.Name)
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func parseRecords(data []byte) ([]record, error) {

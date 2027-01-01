@@ -8,9 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/deck/stc2stw/internal/card"
+	"github.com/deck/stc2stw/internal/convert"
 	"github.com/deck/stc2stw/internal/lorebook"
-	"github.com/deck/stc2stw/internal/persona"
 )
 
 // Run executes the CLI and returns a process exit code.
@@ -39,9 +38,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	var noCompact bool
 	var addCreatorNotes bool
 	var verbose bool
+	var upgradePath string
 
 	fs.StringVar(&outPath, "out", "", "write output JSON to a file")
 	fs.StringVar(&outPath, "o", "", "write output JSON to a file")
+	fs.StringVar(&upgradePath, "upgrade", "", "merge into an existing lorebook json, updating entries by name")
+	fs.StringVar(&upgradePath, "u", "", "merge into an existing lorebook json, updating entries by name")
 	fs.StringVar(&personaName, "persona", "", "select a persona from a persona export json")
 	fs.StringVar(&personaName, "p", "", "select a persona from a persona export json")
 	fs.StringVar(&positionName, "position", "@duser", "set lorebook insertion position preset")
@@ -54,9 +56,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.BoolVar(&verbose, "v", false, "print progress logs to stderr")
 	fs.BoolVar(&verbose, "verbose", false, "print progress logs to stderr")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: stc2stw <Character Card.{png,json}> [--position=@duser|-P @duser] [--no-compact] [--add-creator-notes|-C] [--out=output.json|-o output.json] [-v|--verbose]")
-		fmt.Fprintln(stderr, "   or: stc2stw <Persona Export.json> --persona \"Name\" [--position=@duser|-P @duser] [--no-compact] [--add-creator-notes|-C] [--out=output.json|-o output.json] [-v|--verbose]")
-		fmt.Fprintln(stderr, "   or: stc2stw <Input1> <Input2> [...] --mass [--position=@duser|-P @duser] [--no-compact] [--add-creator-notes|-C] [--out=output.json|-o output.json] [-v|--verbose]")
+		fmt.Fprintln(stderr, "usage: stc2stw <Character Card.{png,json}> [--position=@duser|-P @duser] [--no-compact] [--add-creator-notes|-C] [--upgrade=existing.json|-u existing.json] [--out=output.json|-o output.json] [-v|--verbose]")
+		fmt.Fprintln(stderr, "   or: stc2stw <Persona Export.json> --persona \"Name\" [--position=@duser|-P @duser] [--no-compact] [--add-creator-notes|-C] [--upgrade=existing.json|-u existing.json] [--out=output.json|-o output.json] [-v|--verbose]")
+		fmt.Fprintln(stderr, "   or: stc2stw <Input1> <Input2> [...] --mass [--position=@duser|-P @duser] [--no-compact] [--add-creator-notes|-C] [--upgrade=existing.json|-u existing.json] [--out=output.json|-o output.json] [-v|--verbose]")
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -81,11 +83,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if mass && strings.TrimSpace(personaName) != "" {
 		return fmt.Errorf("--mass cannot be combined with --persona; use <persona_export.json>:<Persona Name> inputs instead")
 	}
-	preset, err := lorebook.ResolvePositionPreset(positionName)
-	if err != nil {
+	if _, err := lorebook.ResolvePositionPreset(positionName); err != nil {
 		return err
 	}
-
 	logf := func(format string, values ...any) {}
 	if verbose {
 		logf = func(format string, values ...any) {
@@ -93,22 +93,37 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
-	parsedCards := make([]card.Card, 0, fs.NArg())
+	inputs := make([]convert.Input, 0, fs.NArg())
 	for _, input := range fs.Args() {
-		parsedCard, err := resolveInput(input, mass, personaName, logf)
+		parsedInput, err := resolveInput(input, mass, personaName, logf)
 		if err != nil {
 			return err
 		}
-		parsedCards = append(parsedCards, parsedCard)
+		inputs = append(inputs, parsedInput)
 	}
 
-	logf("building lorebook with %d sources", len(parsedCards))
-	book := lorebook.BuildManyWithOptions(parsedCards, preset, lorebook.BuildOptions{
+	var upgradeBook *lorebook.Lorebook
+	if strings.TrimSpace(upgradePath) != "" {
+		logf("reading existing lorebook: %s", upgradePath)
+		raw, err := os.ReadFile(upgradePath)
+		if err != nil {
+			return fmt.Errorf("read upgrade lorebook: %w", err)
+		}
+		parsedBook, err := lorebook.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", upgradePath, err)
+		}
+		upgradeBook = &parsedBook
+		logf("upgrading %d existing entries by name", len(parsedBook.Entries))
+	}
+
+	logf("building lorebook with %d sources", len(inputs))
+	data, err := convert.Convert(inputs, convert.Options{
+		PositionPresetName:  positionName,
 		Compact:             !noCompact,
 		IncludeCreatorNotes: addCreatorNotes,
+		Upgrade:             upgradeBook,
 	})
-
-	data, err := lorebook.Marshal(book)
 	if err != nil {
 		return err
 	}
@@ -151,63 +166,44 @@ func normalizeArgs(args []string) ([]string, error) {
 }
 
 func needsValue(arg string) bool {
-	return arg == "--out" || arg == "-o" || arg == "--persona" || arg == "-p" || arg == "--position" || arg == "-P"
+	return arg == "--out" || arg == "-o" || arg == "--persona" || arg == "-p" || arg == "--position" || arg == "-P" || arg == "--upgrade" || arg == "-u"
 }
 
-func resolveInput(input string, mass bool, personaName string, logf func(string, ...any)) (card.Card, error) {
+func resolveInput(input string, mass bool, personaName string, logf func(string, ...any)) (convert.Input, error) {
 	if mass {
 		if looksLikeMalformedPersonaReference(input) {
-			return card.Card{}, fmt.Errorf("invalid persona reference %q; use <persona_export.json>:<Persona Name>", input)
+			return convert.Input{}, fmt.Errorf("invalid persona reference %q; use <persona_export.json>:<Persona Name>", input)
 		}
 		if path, personaRefName, ok := parsePersonaReference(input); ok {
 			logf("reading persona export: %s", path)
 			logf("selecting persona: %s", personaRefName)
-			parsedCard, err := persona.ParseFile(path, personaRefName)
+			data, err := os.ReadFile(path)
 			if err != nil {
-				return card.Card{}, err
+				return convert.Input{}, fmt.Errorf("read input: %w", err)
 			}
-			logf("normalizing card: %s", parsedCard.Name)
-			return parsedCard, nil
+			return convert.Input{Name: path, Data: data, PersonaName: personaRefName}, nil
 		}
 	}
 
 	if strings.TrimSpace(personaName) != "" {
 		if !strings.EqualFold(filepathExt(input), ".json") {
-			return card.Card{}, errors.New("--persona requires a json persona export input")
+			return convert.Input{}, errors.New("--persona requires a json persona export input")
 		}
 		logf("reading persona export: %s", input)
 		logf("selecting persona: %s", personaName)
-		parsedCard, err := persona.ParseFile(input, personaName)
+		data, err := os.ReadFile(input)
 		if err != nil {
-			return card.Card{}, err
+			return convert.Input{}, fmt.Errorf("read input: %w", err)
 		}
-		logf("normalizing card: %s", parsedCard.Name)
-		return parsedCard, nil
+		return convert.Input{Name: input, Data: data, PersonaName: personaName}, nil
 	}
 
 	logf("reading card: %s", input)
-	if strings.EqualFold(filepathExt(input), ".json") {
-		if suggested := maybePersonaHint(input); suggested != "" {
-			return card.Card{}, fmt.Errorf("%s", suggested)
-		}
-	}
-	parsedCard, err := card.ParseFile(input)
+	data, err := os.ReadFile(input)
 	if err != nil {
-		return card.Card{}, err
+		return convert.Input{}, fmt.Errorf("read input: %w", err)
 	}
-	logf("normalizing card: %s", parsedCard.Name)
-	return parsedCard, nil
-}
-
-func maybePersonaHint(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	if persona.LooksLikeExportJSON(data) {
-		return "input looks like a persona export; use --persona \"<Name>\" to select one persona"
-	}
-	return ""
+	return convert.Input{Name: input, Data: data}, nil
 }
 
 func filepathExt(path string) string {
