@@ -1,0 +1,4 @@
+.git
+.gocache
+.vercel-tools
+web/stc2stw.wasm

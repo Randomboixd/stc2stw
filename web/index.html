@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>stc2stw web</title>
+    <meta name="description" content="Convert SillyTavern character cards and persona exports into lorebooks in the browser.">
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css"
+    >
+  </head>
+  <body>
+    <main class="container">
+      <header>
+        <h1>Turn cards and persona exports into lorebooks.</h1>
+        <p>
+          This runs entirely in your browser through Go WebAssembly. Upload files, pick personas if needed, then download the generated lorebook JSON.
+        </p>
+      </header>
+
+      <section>
+        <label for="input-files">Input files</label>
+        <input id="input-files" type="file" accept=".png,.json" multiple>
+        <small>Supports character card PNG/JSON files and SillyTavern persona export JSON files.</small>
+        <div id="file-list"></div>
+      </section>
+
+      <section>
+        <label for="position">Insertion position</label>
+        <select id="position">
+          <option value="@duser">@D 👤</option>
+          <option value="bchar">Before Char Defs</option>
+          <option value="achar">After Char Defs</option>
+          <option value="bex">Before Example Messages</option>
+          <option value="aex">After Example Messages</option>
+          <option value="tan">Top of AN</option>
+          <option value="ban">Bottom of AN</option>
+          <option value="@dsys">@D ⚙️</option>
+          <option value="@dass">@D 🤖</option>
+          <option value="outlet">Outlet</option>
+        </select>
+
+        <label>
+          <input id="no-compact" type="checkbox" role="switch">
+          Disable embedded lore compaction
+        </label>
+
+        <label>
+          <input id="add-creator-notes" type="checkbox" role="switch">
+          Include creator notes
+        </label>
+
+        <label>
+          <input id="mass-mode" type="checkbox" role="switch">
+          Mass mode
+        </label>
+
+        <label>
+          <input id="update-lorebook" type="checkbox" role="switch">
+          Update generated lorebook
+        </label>
+
+        <div id="upgrade-picker" hidden>
+          <input id="upgrade-file" type="file" accept=".json" aria-label="Existing lorebook JSON">
+          <p id="upgrade-file-status"><small>No existing lorebook selected.</small></p>
+        </div>
+      </section>
+
+      <section>
+        <button id="convert-button" type="button" disabled>Convert</button>
+        <a id="download-button" href="#" download="lorebook.json" role="button" class="secondary" aria-disabled="true">Download JSON</a>
+        <p id="status"><small>Loading WebAssembly runtime...</small></p>
+      </section>
+
+      <section>
+        <label for="output">Generated lorebook JSON</label>
+        <textarea id="output" readonly placeholder="Your lorebook output will appear here."></textarea>
+      </section>
+
+      <section>
+        <h2>Options</h2>
+        <small>
+          <ul>
+            <li><strong>Insertion position</strong>: same as <code>--position</code> / <code>-P</code>.</li>
+            <li><strong>Disable embedded lore compaction</strong>: same as <code>--no-compact</code>.</li>
+            <li><strong>Include creator notes</strong>: same as <code>--add-creator-notes</code> / <code>-C</code>.</li>
+            <li><strong>Mass mode</strong>: same as <code>--mass</code>, required for multiple inputs.</li>
+            <li><strong>Update generated lorebook</strong>: same as <code>--upgrade</code> / <code>-u</code>.</li>
+            <li><strong>Persona selection</strong>: same as <code>--persona</code> / <code>-p</code> (in mass mode, pick one persona per export file).</li>
+          </ul>
+          <p>Downloading the result replaces <code>--out</code> / <code>-o</code>. <code>--verbose</code> / <code>-v</code> is CLI only.</p>
+        </small>
+      </section>
+    </main>
+
+    <script src="./wasm_exec.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
